@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>카카오맵 장소 검색 서비스</title>
     <style>
-        /* 기본 스타일 초기화 */
+        /* 기본 스타일 초기화 및 레이아웃 설정 */
         * {
             margin: 0;
             padding: 0;
@@ -18,14 +18,14 @@
             font-family: 'Malgun Gothic', dotum, sans-serif;
         }
 
-        /* 화면을 좌우 2분할하는 컨테이너 */
+        /* 왼쪽(리스트)과 오른쪽(지도)을 2분할하는 컨테이너 */
         .container {
             display: flex;
             width: 100%;
             height: 100%;
         }
 
-        /* 왼쪽 사이드바 (검색창 + 결과 리스트) */
+        /* 왼쪽 사이드바 스타일 */
         .sidebar {
             width: 350px;
             height: 100%;
@@ -58,7 +58,7 @@
 
         .search-button {
             padding: 8px 15px;
-            background-color: #fee500; /* 카카오 시그니처 색상 */
+            background-color: #fee500;
             border: none;
             border-radius: 4px;
             cursor: pointer;
@@ -77,158 +77,205 @@
             padding: 15px;
         }
 
+        .result-item {
+            padding: 12px;
+            border-bottom: 1px solid #eeeeee;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+
+        .result-item:hover {
+            background-color: #e9ecef;
+        }
+
+        .place-title {
+            font-weight: bold;
+            color: #333333;
+            font-size: 15px;
+        }
+
+        .place-address {
+            font-size: 12px;
+            color: #666666;
+            margin-top: 4px;
+        }
+
         /* 오른쪽 지도 영역 */
         .map-container {
             flex: 1;
             height: 100%;
         }
+
+        /* 인포윈도우 커스텀 스타일 */
+        .info-window {
+            padding: 10px;
+            font-size: 13px;
+            line-height: 1.4;
+        }
     </style>
-    <!-- 카카오 지도 라이브러리 로드 (autoload=false를 사용하여 스크립트가 완전히 로드된 후 실행 제어) -->
+    <!-- 카카오 지도 라이브러리 및 서비스 라이브러리 로드 -->
     <script type="text/javascript" src="kakao.com[선생님 JS 키]&libraries=services&autoload=false"></script>
 </head>
 <body>
 
     <div class="container">
-        <!-- 왼쪽 영역 -->
+        <!-- 왼쪽 영역: 검색창 및 결과 리스트 -->
         <div class="sidebar">
             <div class="search-box">
                 <form class="search-form" onsubmit="searchPlaces(); return false;">
-                    <input type="text" id="keyword" class="search-input" placeholder="장소를 검색하세요" required>
+                    <input type="text" id="keyword" class="search-input" placeholder="키워드를 입력하세요 (예: 강남역 맛집)" required>
                     <button type="submit" class="search-button">검색</button>
                 </form>
             </div>
             <div id="placesList" class="result-list">
-                <!-- 검색 결과가 여기에 추가됩니다 -->
+                <!-- 검색 결과가 스크립트에 의해 동적으로 배열됩니다 -->
             </div>
         </div>
 
-        <!-- 오른쪽 영역 -->
+        <!-- 오른쪽 영역: 지도 표시 -->
         <div id="map" class="map-container"></div>
     </div>
 
     <script>
-        let map; // 지도 객체를 담을 변수
-        let ps;  // 장소 검색 서비스 객체를 담을 변수
+        let map;             // 지도 객체
+        let placeService;    // 장소 검색 서비스 객체
+        let markers = [];    // 생성된 마커들을 관리하는 배열 (새 검색 시 초기화 용도)
+        let infoWindow;      // 팝업 창(인포윈도우) 객체
 
-        // 카카오 지도 스크립트가 모두 로드된 후 실행하도록 보장
+        // 카카오 지도 스크립트 로드 완료 후 실행
         kakao.maps.load(function() {
             initMap();
         });
 
-        // 지도 초기화 함수
+        // 지도 및 서비스 초기화 함수
         function initMap() {
-            const mapContainer = document.getElementById('map'); // 지도를 표시할 DIV
+            const mapContainer = document.getElementById('map');
             
-            // 초기 지도 옵션 설정 (기본 좌표: 서울시청)
             const mapOptions = {
-                center: new kakao.maps.LatLng(37.566826, 126.978656), 
-                level: 5 // 지도 확대 레벨
+                center: new kakao.maps.LatLng(37.566826, 126.978656), // 기본 중심 좌표 (서울시청)
+                level: 5 // 요구사항: 지도 확대 레벨 5
             };
 
-            // 지도 객체 생성
             map = new kakao.maps.Map(mapContainer, mapOptions);
-            
-            // 장소 검색 객체 생성
-            ps = new kakao.maps.services.Places();
+            placeService = new kakao.maps.services.Places();
+            infoWindow = new kakao.maps.InfoWindow({ zIndex: 1 });
 
-            // HTML5 Geolocation을 사용하여 현재 위치 가져오기
+            // 사용자 위치(Geolocation) 권한 요청 및 중심 좌표 이동
             if (navigator.geolocation) {
                 navigator.geolocation.getCurrentPosition(function(position) {
-                    const lat = position.coords.latitude;  // 위도
-                    const lon = position.coords.longitude; // 경도
+                    const userLatitude = position.coords.latitude;
+                    const userLongitude = position.coords.longitude;
+                    const currentCoords = new kakao.maps.LatLng(userLatitude, userLongitude);
                     
-                    const currentPos = new kakao.maps.LatLng(lat, lon);
+                    map.setCenter(currentCoords);
                     
-                    // 지도의 중심을 현재 위치로 이동
-                    map.setCenter(currentPos);
+                    // 현재 위치에 기본 표시 생성
+                    const currentMarker = new kakao.maps.Marker({
+                        map: map,
+                        position: currentCoords
+                    });
                     
-                    // 현재 위치에 마커 표시
-                    displayCurrentLocationMarker(currentPos);
+                    infoWindow.setContent('<div class="info-window">현재 내 위치</div>');
+                    infoWindow.open(map, currentMarker);
                 }, function(error) {
-                    console.error("위치 정보를 가져오지 못했습니다.", error);
+                    console.log("위치 권한이 거부되었거나 오류가 발생했습니다.", error);
                 });
             }
         }
 
-        // 현재 위치 마커 표시 함수
-        function displayCurrentLocationMarker(locPosition) {
-            const marker = new kakao.maps.Marker({  
-                map: map, 
-                position: locPosition
-            });
-            
-            const infowindow = new kakao.maps.InfoWindow({
-                content: '<div style="padding:5px;font-size:12px;">현재 나의 위치</div>',
-                removable: true
-            });
-            
-            infowindow.open(map, marker);
-        }
-
-        // 키워드 장소 검색 실행 함수
+        // 장소 검색 버튼 클릭 또는 엔터 키 입력 시 실행되는 함수
         function searchPlaces() {
-            const keyword = document.getElementById('keyword').value;
+            const searchKeyword = document.getElementById('keyword').value;
 
-            if (!keyword.replace(/^\s+|\s+$/g, '')) {
-                alert('키워드를 입력해주세요!');
-                return false;
+            if (!searchKeyword.trim()) {
+                alert('검색어를 입력해주세요.');
+                return;
             }
 
-            // 카카오 장소 검색 API 호출
-            ps.keywordSearch(keyword, placesSearchCB); 
+            // 카카오 키워드 검색 API 호출
+            placeService.keywordSearch(searchKeyword, placesSearchCallback);
         }
 
-        // 장소 검색 완료 시 호출되는 콜백 함수
-        function placesSearchCB(data, status, pagination) {
+        // 장소 검색 완료 결과를 처리하는 콜백 함수
+        function placesSearchCallback(data, status, pagination) {
             if (status === kakao.maps.services.Status.OK) {
-                // 검색 성공 시 결과 리스트에 표시
-                displayPlaces(data);
+                // 기존 마커 및 화면 리스트 초기화 청소
+                clearPreviousResults();
+                // 검색 결과 화면에 표시
+                displaySearchResults(data);
             } else if (status === kakao.maps.services.Status.ZERO_RESULT) {
-                alert('검색 결과가 존재하지 않습니다.');
+                alert('검색 결과가 없습니다.');
             } else if (status === kakao.maps.services.Status.ERROR) {
-                alert('검색 결과 중 오류가 발생했습니다.');
+                alert('검색 중 오류가 발생했습니다.');
             }
         }
 
-        // 검색 결과를 화면(왼쪽 리스트)에 표시하는 함수
-        function displayPlaces(places) {
-            const listEl = document.getElementById('placesList');
-            const bounds = new kakao.maps.LatLngBounds();
+        // 이전 검색의 마커와 팝업창을 지도에서 지우는 함수
+        function clearPreviousResults() {
+            for (let i = 0; i < markers.length; i++) {
+                markers[i].setMap(null);
+            }
+            markers = [];
+            infoWindow.close();
+        }
+
+        // 검색 결과를 마커와 왼쪽 리스트로 출력하는 함수
+        function displaySearchResults(places) {
+            const listContainer = document.getElementById('placesList');
+            const mapBounds = new kakao.maps.LatLngBounds();
             
-            // 기존 검색 결과 비우기
-            listEl.innerHTML = '';
+            listContainer.innerHTML = '';
 
             for (let i = 0; i < places.length; i++) {
-                // 장소 위치 좌표 생성
-                const placePosition = new kakao.maps.LatLng(places[i].y, places[i].x);
+                const placeCoords = new kakao.maps.LatLng(places[i].y, places[i].x);
                 
-                // 지도에 마커 추가
-                const marker = new kakao.maps.Marker({
-                    position: placePosition,
+                // 1. 지도에 마커 표시
+                const placeMarker = new kakao.maps.Marker({
+                    position: placeCoords,
                     map: map
                 });
+                
+                // 다음 검색 시 지울 수 있도록 배열에 보관
+                markers.push(placeMarker);
 
-                // 리스트에 추가할 HTML 아이템 구성
-                const itemEl = document.createElement('div');
-                itemEl.style.padding = '10px';
-                itemEl.style.borderBottom = '1px solid #eeeeee';
-                itemEl.style.cursor = 'pointer';
-                itemEl.innerHTML = `<strong>${places[i].place_name}</strong><br><span style="font-size:12px;color:#666;">${places[i].road_address_name || places[i].address_name}</span>`;
+                // 2. 왼쪽 리스트에 이름과 주소 나열할 엘리먼트 생성
+                const listItem = document.createElement('div');
+                listItem.className = 'result-item';
+                listItem.innerHTML = `
+                    <div class="place-title">${places[i].place_name}</div>
+                    <div class="place-address">${places[i].road_address_name || places[i].address_name}</div>
+                `;
 
-                // 리스트 아이템 클릭 시 해당 장소로 지도 이동
-                itemEl.onclick = function() {
-                    map.setCenter(placePosition);
-                    map.setLevel(3);
+                // 팝업 내용 정의 (이름과 주소 표시)
+                const popupContent = `
+                    <div class="info-window">
+                        <strong>${places[i].place_name}</strong><br>
+                        ${places[i].road_address_name || places[i].address_name}
+                    </div>
+                `;
+
+                // 마커 클릭 시 팝업창(인포윈도우) 표시 이벤트 등록
+                kakao.maps.event.addListener(placeMarker, 'click', function() {
+                    infoWindow.setContent(popupContent);
+                    infoWindow.open(map, placeMarker);
+                    map.panTo(placeCoords);
+                });
+
+                // 리스트 아이템 클릭 시 동일하게 팝업창을 띄우고 지도를 이동하는 이벤트 등록
+                listItem.onclick = function() {
+                    infoWindow.setContent(popupContent);
+                    infoWindow.open(map, placeMarker);
+                    map.panTo(placeCoords);
                 };
 
-                listEl.appendChild(itemEl);
+                listContainer.appendChild(listItem);
                 
-                // 검색된 장소들을 포함하도록 지도 범위 확장 등록
-                bounds.extend(placePosition);
+                // 검색된 마커가 모두 화면에 담기도록 영역 계산 확장
+                mapBounds.extend(placeCoords);
             }
 
-            // 검색된 장소들이 모두 보이도록 지도 중심 및 레벨 재조정
-            map.setBounds(bounds);
+            // 모든 검색 결과가 보이도록 지도 시점 자동 조정
+            map.setBounds(mapBounds);
         }
     </script>
 </body>
